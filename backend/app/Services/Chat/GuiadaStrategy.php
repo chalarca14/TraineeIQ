@@ -46,14 +46,16 @@ class GuiadaStrategy implements ChatStrategy
         $respuesta = $this->geminiService->generarRespuestaChat($prompt);
 
         // Capa 1: el propio modelo se autoevalua con el marcador que le pedimos en el prompt.
-        if (str_starts_with(trim($respuesta), self::MARCADOR_FUERA_DE_ALCANCE)) {
+        // Se busca sin importar mayusculas: Gemini llego a escribir "FUerA_DE_ALCANCE:" y,
+        // como su razon mencionaba la guia, la capa 2 la dejaba pasar tal cual.
+        if (stripos(trim($respuesta), self::MARCADOR_FUERA_DE_ALCANCE) === 0) {
             return self::MENSAJE_REDIRECCION;
         }
 
         // Capa 2: validacion real de backend, no solo confiar en el marcador del modelo.
         // Si la respuesta no comparte ninguna palabra significativa con la guia, se trata
         // como sospechosa y se redirige igual, aunque el modelo no haya usado el marcador.
-        if ($this->pareceFueraDeAlcance($respuesta, $guia, $semanas, $temas)) {
+        if ($this->pareceFueraDeAlcance($mensajeUsuario, $respuesta, $guia, $semanas, $temas)) {
             return self::MENSAJE_REDIRECCION;
         }
 
@@ -105,6 +107,12 @@ class GuiadaStrategy implements ChatStrategy
         Respondelas explicando la guia con su nombre, sus semanas y sus temas. No hables de la
         plataforma TraineeIQ salvo que el estudiante pregunte por ella.
 
+        Tambien tienen relacion las preguntas sobre conceptos, terminos y fundamentos del area
+        de la guia, aunque no aparezcan escritos tal cual en el contenido. Por ejemplo, en una
+        guia de ciencia de datos son validas \"que es un dato\", \"que es una variable\" o
+        \"que es un dataset\". Respondelas y relacionalas con las semanas o temas de la guia.
+        Solo es ajeno lo que no tiene que ver con el area de la guia.
+
         Si la pregunta del estudiante NO tiene relacion con el contenido anterior, responde
         EXACTAMENTE con: \"" . self::MARCADOR_FUERA_DE_ALCANCE . "\" seguido de una razon breve.
         Si SI tiene relacion, respondela de forma clara y pedagogica, sin salirte del contenido.
@@ -120,8 +128,11 @@ class GuiadaStrategy implements ChatStrategy
      * Antes solo miraba los nombres de los temas y partia las palabras con tilde, asi que
      * podia tumbar una respuesta buena. Si la guia no tiene semanas ni temas, no hay contra
      * que comparar y se rechaza, como antes.
+     * Tambien cuenta la pregunta: si el estudiante pregunto con palabras de la guia
+     * ("¿que es un dato?" en una guia de ciencia de datos), la pregunta es del tema y la
+     * respuesta se acepta aunque la IA la redacte con otras palabras.
      */
-    private function pareceFueraDeAlcance(string $respuesta, ?Guia $guia, Collection $semanas, Collection $temas): bool
+    private function pareceFueraDeAlcance(string $pregunta, string $respuesta, ?Guia $guia, Collection $semanas, Collection $temas): bool
     {
         if ($semanas->isEmpty() && $temas->isEmpty()) {
             return true;
@@ -132,7 +143,10 @@ class GuiadaStrategy implements ChatStrategy
             ->merge($temas->map(fn ($t) => "{$t->nombre_tema} {$t->descripcion}"))
             ->implode(' ');
 
-        $interseccion = array_intersect(PalabrasClave::extraer($textoGuia), PalabrasClave::extraer($respuesta));
+        $interseccion = array_intersect(
+            PalabrasClave::extraer($textoGuia),
+            PalabrasClave::extraer($pregunta . ' ' . $respuesta)
+        );
 
         return count($interseccion) === 0;
     }

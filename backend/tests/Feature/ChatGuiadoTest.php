@@ -117,6 +117,77 @@ class ChatGuiadoTest extends TestCase
     }
 
     /**
+     * El caso visto en produccion: en una guia de ciencia de datos, "¿Que es un dato?" se
+     * mandaba al chat libre. Ahora el prompt acepta conceptos del area de la guia, y el
+     * filtro del backend acepta la respuesta porque la pregunta usa una palabra de la guia
+     * ("dato" y "datos" cuentan igual), aunque la IA responda con otras palabras.
+     */
+    public function test_pregunta_de_concepto_del_area_se_responde(): void
+    {
+        $guia = $this->crearGuiaCienciaDeDatos();
+        $respuesta = 'Es un valor que describe una característica, por ejemplo una edad o un color.';
+        $this->fingirGemini($respuesta);
+
+        $this->assertSame($respuesta, $this->preguntar('¿Qué es un dato?', $guia));
+
+        Http::assertSent(fn (Request $request) => str_contains(
+            $request->data()['contents'][0]['parts'][0]['text'] ?? '',
+            'conceptos, terminos y fundamentos del area'
+        ));
+    }
+
+    /**
+     * Singular y plural cuentan igual en el filtro: la respuesta habla de "variables" y la
+     * guia de "variable", sin ninguna otra palabra en comun.
+     */
+    public function test_el_filtro_acepta_singular_y_plural(): void
+    {
+        $guia = $this->crearGuiaCienciaDeDatos();
+        $this->fingirGemini('Las variables guardan cada característica medida.');
+        $this->assertSame('Las variables guardan cada característica medida.', $this->preguntar('¿Y eso cómo se guarda?', $guia));
+    }
+
+    /**
+     * En la guia de ciencia de datos, una pregunta de otra area sigue yendo al chat libre (RNF-17).
+     */
+    public function test_pregunta_de_otra_area_sigue_redirigiendo(): void
+    {
+        $guia = $this->crearGuiaCienciaDeDatos();
+        $this->fingirGemini('Mezcla harina de maíz, agua y sal; amasa y asa en el budare.');
+        $this->assertSame(self::REDIRECCION, $this->preguntar('¿Cómo hago arepas?', $guia));
+    }
+
+    /**
+     * Visto con Gemini real: escribio el marcador con mayusculas cambiadas y su razon
+     * nombraba la guia, asi que la capa 2 lo dejaba pasar. Ahora se reconoce igual.
+     */
+    public function test_marcador_con_mayusculas_cambiadas_se_redirige(): void
+    {
+        $guia = $this->crearGuiaCienciaDeDatos();
+        $this->fingirGemini('FUerA_DE_ALCANCE: las arepas no tienen relación con la guía de Ciencia de datos.');
+        $this->assertSame(self::REDIRECCION, $this->preguntar('¿Cómo hago arepas?', $guia));
+    }
+
+    /**
+     * Crea una guia personal "Ciencia de datos" con una semana y un tema.
+     */
+    private function crearGuiaCienciaDeDatos(): Guia
+    {
+        $guia = Guia::create([
+            'nombre' => 'Ciencia de datos', 'archivo_pdf' => 'guias/cd.pdf',
+            'usuario_id' => $this->estudiante->id, 'origen' => 'personal',
+        ]);
+        $semana = GuiaSemana::create([
+            'guia_id' => $guia->id, 'numero_semana' => 1, 'titulo' => 'Fundamentos',
+            'resumen' => 'Recolección y limpieza.', 'contenido_texto' => 'Texto.',
+            'hash_contenido' => 'h2', 'estado_generacion' => 'listo',
+        ]);
+        GuiaTema::create(['guia_id' => $guia->id, 'guia_semana_id' => $semana->id, 'nombre_tema' => 'Tipos de variable', 'descripcion' => 'Cualitativa y cuantitativa.', 'orden' => 1]);
+
+        return $guia;
+    }
+
+    /**
      * Hace que Gemini responda siempre el texto dado.
      */
     private function fingirGemini(string $texto): void
@@ -127,10 +198,10 @@ class ChatGuiadoTest extends TestCase
     /**
      * Envia una pregunta al chat guiado de la guia y devuelve el texto de la respuesta.
      */
-    private function preguntar(string $pregunta): string
+    private function preguntar(string $pregunta, ?Guia $guia = null): string
     {
         Sanctum::actingAs($this->estudiante);
-        $conversacion = $this->postJson('/api/conversaciones', ['tipo' => 'guiada', 'guia_id' => $this->guia->id])
+        $conversacion = $this->postJson('/api/conversaciones', ['tipo' => 'guiada', 'guia_id' => ($guia ?? $this->guia)->id])
             ->assertCreated()
             ->json('id');
 

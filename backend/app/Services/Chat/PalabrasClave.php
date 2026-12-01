@@ -53,6 +53,24 @@ class PalabrasClave
             fn ($p) => strlen($p) >= 3 && ! in_array($p, self::IGNORADAS, true)
         );
 
-        return array_values(array_unique($palabras));
+        return array_values(array_unique(array_map(self::singular(...), $palabras)));
+    }
+
+    /**
+     * Lleva singular y plural a la misma forma para compararlos: "datos" y "dato" quedan
+     * "dato"; "variables" y "variable", "variabl"; "sesiones" y "sesion", "sesion".
+     * No es una gramática completa, solo una regla que se aplica igual a los dos textos
+     * que se comparan. Antes "dato" y "datos" contaban como palabras distintas.
+     */
+    private static function singular(string $palabra): string
+    {
+        if (strlen($palabra) >= 4 && str_ends_with($palabra, 's')) {
+            $palabra = substr($palabra, 0, -1);
+        }
+        if (strlen($palabra) >= 4 && str_ends_with($palabra, 'e')) {
+            $palabra = substr($palabra, 0, -1);
+        }
+
+        return $palabra;
     }
 }
